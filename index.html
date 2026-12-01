@@ -791,6 +791,13 @@
   let storageReady = false;   // 기기 저장소에서 데이터를 다 불러온 뒤 true
 
   // 초기 실행
+  // 오프라인에서도 앱이 열리도록 서비스 워커 등록 (같은 폴더의 sw.js 필요)
+  if ('serviceWorker' in navigator) {
+    window.addEventListener('load', () => {
+      navigator.serviceWorker.register('sw.js').catch(err => console.warn('서비스 워커 등록 실패:', err));
+    });
+  }
+
   document.addEventListener('DOMContentLoaded', async () => {
     updateSyncUI();
     fillCountryDatalist();
