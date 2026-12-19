@@ -226,6 +226,8 @@
       color: var(--muted);
       font-size: 0.85rem;
     }
+    .card-img-wrap.two-photos { gap: 2px; background: #fff; }
+    .card-img-wrap.two-photos img { width: calc(50% - 1px); flex: 0 0 calc(50% - 1px); }
     .card-img-wrap img {
       width: 100%;
       height: 100%;
@@ -552,12 +554,22 @@
       <input type="hidden" id="placeId" />
 
       <div class="form-group">
-        <label>사진 첨부 (촬영일·GPS·지역태그 자동 추출)</label>
+        <label>사진 1 (촬영일·GPS·지역태그 자동 추출)</label>
         <input type="file" id="photoInput" accept="image/*" onchange="handlePhoto(event)" />
         <div class="exif-status" id="exifStatus"></div>
         <div class="preview-box" id="previewBox">
           <img id="photoPreview" alt="미리보기" />
-          <button type="button" onclick="clearPhoto()" style="margin-top:4px;font-size:0.75rem;">사진 삭제</button>
+          <button type="button" onclick="clearPhoto()" style="margin-top:4px;font-size:0.75rem;">사진 1 삭제</button>
+        </div>
+      </div>
+
+      <div class="form-group">
+        <label>사진 2 (선택)</label>
+        <input type="file" id="photo2Input" accept="image/*" onchange="handlePhoto2(event)" />
+        <div class="exif-status" id="photo2Status"></div>
+        <div class="preview-box" id="preview2Box">
+          <img id="photo2Preview" alt="미리보기 2" />
+          <button type="button" onclick="clearPhoto2()" style="margin-top:4px;font-size:0.75rem;">사진 2 삭제</button>
         </div>
       </div>
 
@@ -733,6 +745,8 @@
   let mapInstance = null;
   let markerLayer = null;
   let currentPhotoDataUrl = '';
+  let currentPhoto2DataUrl = '';   // 두 번째 사진 (기록의 photo2)
+  const PHOTO2_KEY_SUFFIX = '#2';  // Gist 사진 묶음에서 두 번째 사진의 키: "<장소 id>#2"
   let isSyncing = false;
   let countryTouched = false; // 사용자가 국가 칸을 직접 고쳤으면 GPS 자동입력이 덮어쓰지 않음
 
@@ -1152,8 +1166,8 @@ Gist ID: ${data.id}
     return {
       deletedIds,
       places: places.map(p => {
-        const { photo, ...rest } = p;
-        return { ...rest, hasPhoto: !!photo };
+        const { photo, photo2, ...rest } = p;
+        return { ...rest, hasPhoto: !!photo, hasPhoto2: !!photo2 };
       })
     };
   }
@@ -1176,6 +1190,7 @@ Gist ID: ${data.id}
     const localPhotos = new Map();
     for (const p of places) {
       if (p.photo) localPhotos.set(p.id, p.photo);
+      if (p.photo2) localPhotos.set(p.id + PHOTO2_KEY_SUFFIX, p.photo2);
     }
 
     const placed = new Set();
@@ -1389,16 +1404,20 @@ Gist ID: ${data.id}
 
       const lp = localMap.get(rp.id);
       const remotePhoto = photoMap[rp.id] || '';
-      const { hasPhoto, ...cleanRemote } = rp;
+      // (예전 버전이 올린 메타에 사진 2 본문이 섞여 있으면 그것도 살린다)
+      const remotePhoto2 = photoMap[rp.id + PHOTO2_KEY_SUFFIX] || (typeof rp.photo2 === 'string' && rp.photo2.startsWith('data:image/') ? rp.photo2 : '');
+      const { hasPhoto, hasPhoto2, photo2: _ignoredPhoto2, ...cleanRemote } = rp;
 
       if (!lp) {
-        localMap.set(rp.id, { ...cleanRemote, photo: remotePhoto });
+        localMap.set(rp.id, { ...cleanRemote, photo: remotePhoto, photo2: remotePhoto2 });
       } else {
         const lUpdated = lp.updatedAt || 0;
         if (rUpdated >= lUpdated) {
           localMap.set(rp.id, {
             ...cleanRemote,
-            photo: remotePhoto || lp.photo || ''
+            photo: remotePhoto || lp.photo || '',
+            // 원격 기록이 "사진 2 없음"이면 지운 것으로 보고 비운다. 있다고 했는데 묶음에서 못 찾으면 이 기기의 것을 유지
+            photo2: hasPhoto2 === false ? '' : (remotePhoto2 || (hasPhoto2 ? (lp.photo2 || '') : ''))
           });
         } else if (!lp.photo && remotePhoto) {
           lp.photo = remotePhoto;
@@ -1713,11 +1732,39 @@ Gist ID: ${data.id}
     document.getElementById('exifStatus').textContent = '';
   }
 
+  // 사진 2: 압축해서 담기만 한다 (촬영일·위치 자동 입력은 사진 1 기준)
+  async function handlePhoto2(event) {
+    const file = event.target.files && event.target.files[0];
+    if (!file) return;
+    const statusEl = document.getElementById('photo2Status');
+    statusEl.style.color = 'var(--primary)';
+    statusEl.textContent = `사진(${(file.size / 1024 / 1024).toFixed(1)}MB) 처리 중...`;
+    try {
+      currentPhoto2DataUrl = await compressImageSafe(file, 720, 0.72);
+      const approxKB = Math.round((currentPhoto2DataUrl.length * 3) / 4 / 1024);
+      document.getElementById('photo2Preview').src = currentPhoto2DataUrl;
+      document.getElementById('preview2Box').style.display = 'block';
+      statusEl.textContent = `✅ 사진 2 압축 완료(~${approxKB}KB)`;
+    } catch (imgErr) {
+      console.error('이미지 압축 실패:', imgErr);
+      statusEl.style.color = 'var(--danger)';
+      statusEl.textContent = `❌ 사진 불러오기 실패: ${file.type || '알 수 없는 형식'} (${imgErr.message || '디코딩 오류'})`;
+    }
+  }
+
+  function clearPhoto2() {
+    currentPhoto2DataUrl = '';
+    document.getElementById('photo2Input').value = '';
+    document.getElementById('preview2Box').style.display = 'none';
+    document.getElementById('photo2Status').textContent = '';
+  }
+
   // 모달 열기/닫기
   function openModal(id = null) {
     const form = document.getElementById('placeForm');
     form.reset();
     clearPhoto();
+    clearPhoto2();
     document.getElementById('locStatus').textContent = '';
 
     if (id) {
@@ -1745,6 +1792,11 @@ Gist ID: ${data.id}
         currentPhotoDataUrl = item.photo;
         document.getElementById('photoPreview').src = item.photo;
         document.getElementById('previewBox').style.display = 'block';
+      }
+      if (item.photo2) {
+        currentPhoto2DataUrl = item.photo2;
+        document.getElementById('photo2Preview').src = item.photo2;
+        document.getElementById('preview2Box').style.display = 'block';
       }
     } else {
       document.getElementById('modalTitle').textContent = '새 장소 기록';
@@ -1784,7 +1836,8 @@ Gist ID: ${data.id}
       lat: !isNaN(latVal) ? latVal : null,
       lng: !isNaN(lngVal) ? lngVal : null,
       revisit: document.getElementById('revisitInput').checked,
-      photo: currentPhotoDataUrl,
+      photo: currentPhotoDataUrl || currentPhoto2DataUrl,
+      photo2: currentPhotoDataUrl ? currentPhoto2DataUrl : '',
       updatedAt: Date.now()
     };
 
@@ -1891,8 +1944,9 @@ Gist ID: ${data.id}
 
         return `
           <article class="card">
-            <div class="card-img-wrap">
+            <div class="card-img-wrap${(p.photo && p.photo2) ? ' two-photos' : ''}">
               ${p.photo ? `<img src="${p.photo}" alt="${escapeHtml(p.name)}" loading="lazy" />` : '<span>📷 사진 없음</span>'}
+              ${(p.photo && p.photo2) ? `<img src="${p.photo2}" alt="${escapeHtml(p.name)} 2" loading="lazy" />` : ''}
               <span class="cat-badge">${escapeHtml(displayCat)}</span>
               ${p.revisit ? '<span class="revisit-badge">추천 OK</span>' : ''}
             </div>
